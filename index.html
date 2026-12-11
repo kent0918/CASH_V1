@@ -19,8 +19,12 @@
     .syncbar code{background:rgba(255,255,255,.2);padding:2px 8px;border-radius:6px;font-size:13px;letter-spacing:1px;}
     .syncbar .spacer{flex:1;}
     section.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px;}
-    section.card h2{margin:0 0 4px;font-size:17px;}
+    section.card h2{margin:0 0 4px;font-size:17px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
     section.card h2 .hint{font-size:12.5px;color:var(--sub);font-weight:400;}
+    .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;}
+    .sec-head h2{margin:0;}
+    .pot-cur-wrap{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--sub);}
+    .pot-cur-wrap select{width:auto;padding:5px 8px;font-size:13px;border-radius:8px;background:#f4f7f6;}
     .note{font-size:12.5px;color:var(--sub);margin:6px 0;}
     .field{display:block;margin:8px 0;}
     .field>span{display:block;font-size:13px;color:var(--sub);margin-bottom:4px;}
@@ -107,8 +111,14 @@
 </section>
 
 <section class="card" id="sec-pot">
-    <h2>👛 公費 <span class="hint">大家先湊一筆錢，付錢從這裡出</span></h2>
-    <div class="bignum"><span>公費餘額</span><b id="pot-balance">0 THB</b></div>
+    <div class="sec-head">
+        <h2>👛 公費 <span class="hint">大家先湊一筆錢，付錢從這裡出</span></h2>
+        <label class="pot-cur-wrap">
+            <span>公費幣別</span>
+            <select id="pot-currency-select" aria-label="公費幣別"></select>
+        </label>
+    </div>
+    <div class="bignum"><span>公費餘額</span><b id="pot-balance">0 TWD</b></div>
     <div class="rowline"><select id="contrib-member"></select><input id="contrib-amount" type="number" inputmode="decimal" placeholder="金額"><select id="contrib-currency"><option value="TWD">TWD 台幣</option><option value="THB">THB 泰銖</option><option value="JPY">JPY 日圓</option><option value="KRW">KRW 韓元</option><option value="USD">USD 美元</option><option value="HKD">HKD 港幣</option><option value="CNY">CNY 人民幣</option><option value="EUR">EUR 歐元</option><option value="SGD">SGD 新幣</option><option value="MYR">MYR 馬幣</option><option value="VND">VND 越南盾</option><option value="PHP">PHP 菲律賓披索</option><option value="IDR">IDR 印尼盾</option><option value="AUD">AUD 澳幣</option><option value="GBP">GBP 英鎊</option></select><button id="btn-add-contrib" class="btn" type="button">＋ 存入</button></div>
     <div id="contrib-list" class="list"></div>
 </section>
@@ -126,7 +136,7 @@
 
 <section class="card" id="sec-settle">
     <h2>🧮 結算</h2>
-    <div class="frow"><label>匯率 1 THB ＝</label><input id="rate-input" type="number" inputmode="decimal" step="0.01" style="flex:0 0 90px;"><span>TWD</span></div>
+    <div class="frow" id="pot-rate-row"><label id="pot-rate-label">匯率 1 TWD ＝</label><input id="rate-input" type="number" inputmode="decimal" step="any" style="flex:0 0 95px;"><span>TWD</span></div>
     <details><summary style="cursor:pointer;font-size:13.5px;color:var(--sub);">各幣別匯率（點開修改，1 單位＝多少台幣）</summary><div id="rates-box" style="margin-top:8px;"></div><p class="note">匯率是 2026/12/10 的大約值，出發前可以再對一次。</p></details>
     <div id="settle-box"></div>
 </section>
@@ -157,12 +167,19 @@ const LS_KEY = 'travel_split_v1';
 const LS_ME = 'travel_split_me';
 const LS_CODE = 'travel_split_code';
 const CURRENCIES = ['TWD', 'THB', 'JPY', 'KRW', 'USD', 'HKD', 'CNY', 'EUR', 'SGD', 'MYR', 'VND', 'PHP', 'IDR', 'AUD', 'GBP'];
+const CURRENCY_LABELS = {
+  TWD: 'TWD 台幣', THB: 'THB 泰銖', JPY: 'JPY 日圓', KRW: 'KRW 韓元', USD: 'USD 美元',
+  HKD: 'HKD 港幣', CNY: 'CNY 人民幣', EUR: 'EUR 歐元', SGD: 'SGD 新幣', MYR: 'MYR 馬幣',
+  VND: 'VND 越南盾', PHP: 'PHP 菲律賓披索', IDR: 'IDR 印尼盾', AUD: 'AUD 澳幣', GBP: 'GBP 英鎊'
+};
+const DEFAULT_POT_CURRENCY = 'TWD';
 /* 預設匯率：1 單位＝多少台幣（2026/12/10 大約值，可在結算區修改） */
 const DEFAULT_RATES = { TWD: 1, THB: 0.975, JPY: 0.205, KRW: 0.025, USD: 33.0, HKD: 4.21, CNY: 4.95, EUR: 35.9, SGD: 25.5, MYR: 7.9, VND: 0.00127, PHP: 0.56, IDR: 0.002, AUD: 21.7, GBP: 43.0 };
 
 let fbDb = null, fbRef = null, lastPushed = '';
 let syncCode = '';
 let me = '';
+let userPickedContribCur = false;
 try{ me = localStorage.getItem(LS_ME) || ''; }catch(e){}
 let state = defaultState();
 let saveTimer = null, syncing = false;
@@ -175,38 +192,60 @@ function fmt(n){ return Math.round(Number(n) || 0).toLocaleString('en-US'); }
 function todayStr(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
 function sanitizeCode(raw){ return String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64); }
 function makeCode(){ const c = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for(let i=0;i<6;i++) s += c[Math.floor(Math.random()*c.length)]; return s; }
+function normalizeCur(cur){ return CURRENCIES.includes(cur) ? cur : DEFAULT_POT_CURRENCY; }
 
 function defaultState(){
-    return { schema: 2, rates: Object.assign({}, DEFAULT_RATES), rateTs: 0, members: [], contributions: [], expenses: [] };
+    return {
+        schema: 2,
+        potCurrency: DEFAULT_POT_CURRENCY,
+        potCurrencyTs: 0,
+        rates: Object.assign({}, DEFAULT_RATES),
+        rateTs: 0,
+        members: [],
+        contributions: [],
+        expenses: []
+    };
 }
 function mkMember(name){ return { id: uid(), name: name || '', ts: nowTs(), by: me || '', del: false }; }
 function mkContrib(member, amount, currency){ return { id: uid(), member, amount: Number(amount) || 0, currency: currency || 'TWD', ts: nowTs(), by: me || '', del: false }; }
 function mkExpense(o){ return { id: uid(), date: o.date || todayStr(), item: o.item || '', cost: Number(o.cost) || 0, currency: o.currency || 'TWD', payer: o.payer || 'pot', split: Array.isArray(o.split) ? o.split : [], ts: nowTs(), by: me || '', del: false }; }
 
 /* ================= 換算與結算（純函式） ================= */
-function toTHB(amount, currency, rates){
+function getPotCurrency(st){
+    return normalizeCur((st && st.potCurrency) || DEFAULT_POT_CURRENCY);
+}
+function getUnitToTWD(cur, rates){
+    rates = rates || DEFAULT_RATES;
+    if(cur === 'TWD') return 1;
+    const val = Number(rates[cur]);
+    return val > 0 ? val : (DEFAULT_RATES[cur] || 1);
+}
+function toBase(amount, currency, rates, baseCur){
     amount = Number(amount) || 0;
     rates = rates || DEFAULT_RATES;
-    return amount * (rates[currency] ?? 1) / (rates['THB'] || 0.98);
+    baseCur = normalizeCur(baseCur || DEFAULT_POT_CURRENCY);
+    const twd = amount * getUnitToTWD(currency, rates);
+    return twd / getUnitToTWD(baseCur, rates);
 }
 function calcSettlement(st){
     const rates = st.rates || DEFAULT_RATES;
+    const baseCur = getPotCurrency(st);
     const names = st.members.filter(m => !m.del && (m.name || '').trim()).map(m => m.name.trim());
     const contrib = {}, advance = {}, share = {};
     names.forEach(n => { contrib[n] = 0; advance[n] = 0; share[n] = 0; });
     (st.contributions || []).filter(c => !c.del).forEach(c => {
-        if(names.includes(c.member)) contrib[c.member] += toTHB(c.amount, c.currency, rates);
+        if(names.includes(c.member)) contrib[c.member] += toBase(c.amount, c.currency, rates, baseCur);
     });
     let totalExp = 0, potPaid = 0;
     (st.expenses || []).filter(e => !e.del).forEach(e => {
-        const thb = toTHB(e.cost, e.currency, rates);
-        totalExp += thb;
+        const val = toBase(e.cost, e.currency, rates, baseCur);
+        totalExp += val;
         const splitNames = (Array.isArray(e.split) && e.split.length ? e.split : names).filter(n => names.includes(n));
         if(!splitNames.length) return;
-        const per = thb / splitNames.length;
+        const per = val / splitNames.length;
         splitNames.forEach(n => { share[n] += per; });
-        if(e.payer === 'pot') potPaid += thb;
-        else if(names.includes(e.payer)) advance[e.payer] += thb;
+        if(e.payer === 'pot') potPaid += val;
+        else if(names.includes(e.payer)) advance[e.payer] += val;
     });
     const totalContrib = Object.values(contrib).reduce((a, b) => a + b, 0);
     const potBalance = totalContrib - potPaid;
@@ -225,7 +264,7 @@ function calcSettlement(st){
         if(debtors[i].amt < 0.5) i++;
         if(creditors[j].amt < 0.5) j++;
     }
-    return { rates, names, rows, totalExp, totalContrib, potPaid, potBalance, transfers };
+    return { baseCur, rates, names, rows, totalExp, totalContrib, potPaid, potBalance, transfers };
 }
 
 function migrateRates(raw){
@@ -240,6 +279,8 @@ function migrate(raw){
     if(raw.schema === 2){
         return {
             schema: 2,
+            potCurrency: normalizeCur(raw.potCurrency || DEFAULT_POT_CURRENCY),
+            potCurrencyTs: Number(raw.potCurrencyTs) || 0,
             rates: migrateRates(raw),
             rateTs: Number(raw.rateTs) || 0,
             members: (raw.members || []).map(m => ({ id: m.id || uid(), name: m.name || '', ts: m.ts || nowTs(), by: m.by || '', del: !!m.del })),
@@ -247,7 +288,6 @@ function migrate(raw){
             expenses: (raw.expenses || []).map(e => ({ id: e.id || uid(), date: e.date || '', item: e.item || '', cost: Number(e.cost) || 0, currency: e.currency || 'TWD', payer: e.payer || 'pot', split: Array.isArray(e.split) ? e.split : [], ts: e.ts || nowTs(), by: e.by || '', del: !!e.del }))
         };
     }
-    /* 舊版 v3：成員有預繳 pool，支出沒有 split */
     const members = (raw.members || []).filter(m => !m.del && (m.name || '').trim())
         .map(m => ({ id: m.id || uid(), name: m.name.trim(), ts: m.ts || nowTs(), by: m.by || '', del: false }));
     const contributions = [];
@@ -261,7 +301,16 @@ function migrate(raw){
         currency: e.currency || 'THB', payer: e.payer === '公費' ? 'pot' : (e.payer || 'pot'),
         split: [], ts: e.ts || nowTs(), by: e.by || '', del: false
     }));
-    return { schema: 2, rates: Object.assign({}, DEFAULT_RATES), rateTs: 0, members, contributions, expenses };
+    return {
+        schema: 2,
+        potCurrency: DEFAULT_POT_CURRENCY,
+        potCurrencyTs: 0,
+        rates: Object.assign({}, DEFAULT_RATES),
+        rateTs: 0,
+        members,
+        contributions,
+        expenses
+    };
 }
 
 /* ================= 合併（以 id + ts 做 last-write-wins） ================= */
@@ -281,6 +330,10 @@ function mergeState(local, remote){
     out.members = mergeColl(local.members, remote.members);
     out.contributions = mergeColl(local.contributions, remote.contributions);
     out.expenses = mergeColl(local.expenses, remote.expenses);
+    if((remote.potCurrencyTs || 0) > (local.potCurrencyTs || 0) && remote.potCurrency){
+        out.potCurrency = normalizeCur(remote.potCurrency);
+        out.potCurrencyTs = remote.potCurrencyTs;
+    }
     if((remote.rateTs || 0) > (local.rateTs || 0) && remote.rates){
         out.rates = Object.assign({}, DEFAULT_RATES, remote.rates);
         out.rateTs = remote.rateTs;
@@ -289,8 +342,14 @@ function mergeState(local, remote){
 }
 function plain(s){
     return JSON.parse(JSON.stringify({
-        schema: 2, rates: s.rates || Object.assign({}, DEFAULT_RATES), rateTs: s.rateTs || 0,
-        members: s.members || [], contributions: s.contributions || [], expenses: s.expenses || []
+        schema: 2,
+        potCurrency: getPotCurrency(s),
+        potCurrencyTs: s.potCurrencyTs || 0,
+        rates: s.rates || Object.assign({}, DEFAULT_RATES),
+        rateTs: s.rateTs || 0,
+        members: s.members || [],
+        contributions: s.contributions || [],
+        expenses: s.expenses || []
     }));
 }
 
@@ -401,10 +460,11 @@ function readInitialSyncCode(){
     }catch(e){}
     try{ return sanitizeCode(localStorage.getItem(LS_CODE) || ''); }catch(e){ return ''; }
 }
-function applySyncCode(code, showSetup){
+function applySyncCode(code){
     code = sanitizeCode(code);
     if(!code) return false;
     syncCode = code;
+    userPickedContribCur = false;
     try{ localStorage.setItem(LS_CODE, code); }catch(e){}
     try{ history.replaceState(null, '', location.pathname + '?sync=' + encodeURIComponent(code)); }catch(e){}
     const cached = loadLocal();
@@ -447,6 +507,21 @@ function armConfirm(btn, label, fn){
     }, 3000);
 }
 
+function initPotCurrencySelect(){
+    const sel = document.getElementById('pot-currency-select');
+    if(!sel || sel.options.length) return;
+    sel.innerHTML = CURRENCIES.map(c => '<option value="' + c + '">' + esc(CURRENCY_LABELS[c] || c) + '</option>').join('');
+}
+
+function renderPotCurrencyUI(){
+    initPotCurrencySelect();
+    const sel = document.getElementById('pot-currency-select');
+    const baseCur = getPotCurrency(state);
+    if(sel && sel.value !== baseCur) sel.value = baseCur;
+    const contribCur = document.getElementById('contrib-currency');
+    if(contribCur && !userPickedContribCur) contribCur.value = baseCur;
+}
+
 function renderMembers(){
     const box = document.getElementById('member-list');
     const s = calcSettlement(state);
@@ -458,8 +533,8 @@ function renderMembers(){
         box.innerHTML = s.names.map(n => {
             const r = byName[n];
             const bal = r.balance >= 0
-                ? '<span class="pos">多付 ' + fmt(r.balance) + ' THB</span>'
-                : '<span class="neg">欠 ' + fmt(-r.balance) + ' THB</span>';
+                ? '<span class="pos">多付 ' + fmt(r.balance) + ' ' + s.baseCur + '</span>'
+                : '<span class="neg">欠 ' + fmt(-r.balance) + ' ' + s.baseCur + '</span>';
             const m = activeMembers().find(x => x.name.trim() === n);
             return '<div class="lrow"><div class="main"><div class="name">' + esc(n) + '</div>' +
                 '<div class="meta">已付 ' + fmt(r.contrib + r.advance) + ' · 應付 ' + fmt(r.share) + ' · ' + bal + '</div></div>' +
@@ -469,7 +544,9 @@ function renderMembers(){
 }
 function renderPot(){
     const s = calcSettlement(state);
-    document.getElementById('pot-balance').innerHTML = fmt(s.potBalance) + ' THB <small>（約 ' + fmt(s.potBalance * (s.rates['THB'] || 0.98)) + ' TWD）</small>';
+    const unitTwd = getUnitToTWD(s.baseCur, s.rates);
+    const twdHint = s.baseCur === 'TWD' ? '' : ' <small>（約 ' + fmt(s.potBalance * unitTwd) + ' TWD）</small>';
+    document.getElementById('pot-balance').innerHTML = fmt(s.potBalance) + ' ' + esc(s.baseCur) + twdHint;
     const box = document.getElementById('contrib-list');
     const list = activeContribs().slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
     if(!list.length){
@@ -492,41 +569,54 @@ function renderExpenses(){
     }
     const s = calcSettlement(state);
     box.innerHTML = list.map(e => {
-        const thb = toTHB(e.cost, e.currency, s.rates);
+        const baseAmt = toBase(e.cost, e.currency, s.rates, s.baseCur);
         const splitNames = (Array.isArray(e.split) && e.split.length ? e.split : s.names).filter(n => s.names.includes(n));
-        const per = splitNames.length ? thb / splitNames.length : 0;
+        const per = splitNames.length ? baseAmt / splitNames.length : 0;
         const payer = e.payer === 'pot' ? '👛 公費' : '👤 ' + esc(e.payer);
+        const convNote = e.currency === s.baseCur ? '' : '<span>≈ ' + fmt(baseAmt) + ' ' + s.baseCur + '</span>';
         return '<div class="lrow"><div class="main"><div class="name">' + esc(e.item || '（未填項目）') + '</div>' +
-            '<div class="meta">' + esc(e.date || '') + ' · ' + payer + ' · 每人分攤 ' + fmt(per) + ' THB</div></div>' +
-            '<div class="amt"><b>' + fmt(e.cost) + ' ' + esc(e.currency) + '</b><span>≈ ' + fmt(thb) + ' THB</span></div>' +
+            '<div class="meta">' + esc(e.date || '') + ' · ' + payer + ' · 每人分攤 ' + fmt(per) + ' ' + s.baseCur + '</div></div>' +
+            '<div class="amt"><b>' + fmt(e.cost) + ' ' + esc(e.currency) + '</b>' + convNote + '</div>' +
             '<button class="del" type="button" onclick="delExpense(\'' + e.id + '\', this)">✕</button></div>';
     }).join('');
 }
 function renderSettlement(){
     const box = document.getElementById('settle-box');
     const s = calcSettlement(state);
+    const rateRow = document.getElementById('pot-rate-row');
+    const rateLabel = document.getElementById('pot-rate-label');
     const rateInput = document.getElementById('rate-input');
-    if(document.activeElement !== rateInput) rateInput.value = s.rates['THB'] || 0.98;
+    const unitTwd = getUnitToTWD(s.baseCur, s.rates);
+    if(rateRow){
+        rateRow.hidden = (s.baseCur === 'TWD');
+    }
+    if(rateLabel){
+        rateLabel.textContent = '匯率 1 ' + s.baseCur + ' ＝';
+    }
+    if(rateInput && document.activeElement !== rateInput){
+        rateInput.value = unitTwd;
+    }
     if(!s.names.length){
         box.innerHTML = '<div class="empty">先加入成員，結算就會自動算出來。</div>';
         return;
     }
-    let html = '<div class="total-line"><span>總支出</span><b>' + fmt(s.totalExp) + ' THB（約 ' + fmt(s.totalExp * (s.rates['THB'] || 0.98)) + ' TWD）</b></div>' +
-        '<div class="total-line"><span>公費總存入</span><b>' + fmt(s.totalContrib) + ' THB</b></div>' +
-        '<div class="total-line"><span>公費已付</span><b>' + fmt(s.potPaid) + ' THB</b></div>' +
-        '<div class="total-line"><span>公費結餘</span><b>' + fmt(s.potBalance) + ' THB</b></div><div style="height:8px"></div>';
+    const expTwdPart = s.baseCur === 'TWD' ? '' : '（約 ' + fmt(s.totalExp * unitTwd) + ' TWD）';
+    let html = '<div class="total-line"><span>總支出</span><b>' + fmt(s.totalExp) + ' ' + s.baseCur + expTwdPart + '</b></div>' +
+        '<div class="total-line"><span>公費總存入</span><b>' + fmt(s.totalContrib) + ' ' + s.baseCur + '</b></div>' +
+        '<div class="total-line"><span>公費已付</span><b>' + fmt(s.potPaid) + ' ' + s.baseCur + '</b></div>' +
+        '<div class="total-line"><span>公費結餘</span><b>' + fmt(s.potBalance) + ' ' + s.baseCur + '</b></div><div style="height:8px"></div>';
     html += s.rows.map(r => {
         const bal = r.balance >= 0
-            ? '<span class="pos">多付 ' + fmt(r.balance) + ' THB</span>'
-            : '<span class="neg">欠 ' + fmt(-r.balance) + ' THB</span>';
+            ? '<span class="pos">多付 ' + fmt(r.balance) + ' ' + s.baseCur + '</span>'
+            : '<span class="neg">欠 ' + fmt(-r.balance) + ' ' + s.baseCur + '</span>';
         return '<div class="settle-row"><span>' + esc(r.name) + '</span><span class="num">已付 ' + fmt(r.contrib + r.advance) + ' · 應付 ' + fmt(r.share) + ' · ' + bal + '</span></div>';
     }).join('');
     if(s.transfers.length){
         html += '<div style="height:10px"></div><div style="font-size:13.5px;color:var(--sub);margin-bottom:4px;">這樣轉帳就結清了：</div>' +
-            s.transfers.map(t => '<div class="transfer">' + esc(t.from) + ' → ' + esc(t.to) + '　<b>' + fmt(t.amount) + ' THB</b></div>').join('');
+            s.transfers.map(t => '<div class="transfer">' + esc(t.from) + ' → ' + esc(t.to) + ' <b>' + fmt(t.amount) + ' ' + s.baseCur + '</b></div>').join('');
     }
-    if(s.potBalance > 0.5) html += '<p class="note">公費還剩 ' + fmt(s.potBalance) + ' THB，由保管人退回或留作下次使用。</p>';
-    if(s.potBalance < -0.5) html += '<p class="note">公費透支 ' + fmt(-s.potBalance) + ' THB，請再存入公費補足。</p>';
+    if(s.potBalance > 0.5) html += '<p class="note">公費還剩 ' + fmt(s.potBalance) + ' ' + s.baseCur + '，由保管人退回或留作下次使用。</p>';
+    if(s.potBalance < -0.5) html += '<p class="note">公費透支 ' + fmt(-s.potBalance) + ' ' + s.baseCur + '，請再存入公費補足。</p>';
     box.innerHTML = html;
 }
 function renderRates(){
@@ -562,6 +652,7 @@ function refreshFormOptions(){
 }
 function renderAll(){
     if(!syncCode) return;
+    renderPotCurrencyUI();
     renderMembers();
     renderPot();
     renderExpenses();
@@ -633,6 +724,19 @@ function addExpense(){
 }
 
 function bindStatic(){
+    initPotCurrencySelect();
+    document.getElementById('pot-currency-select').onchange = e => {
+        const nextCur = normalizeCur(e.target.value);
+        state.potCurrency = nextCur;
+        state.potCurrencyTs = nowTs();
+        userPickedContribCur = false;
+        const contribCur = document.getElementById('contrib-currency');
+        if(contribCur) contribCur.value = nextCur;
+        scheduleSave();
+    };
+    document.getElementById('contrib-currency').onchange = () => {
+        userPickedContribCur = true;
+    };
     document.getElementById('btn-create').onclick = () => { applySyncCode(makeCode()); };
     document.getElementById('btn-join').onclick = () => {
         const code = document.getElementById('join-code').value;
@@ -682,8 +786,14 @@ function bindStatic(){
     };
     document.getElementById('rate-input').onchange = e => {
         const r = Number(e.target.value);
-        if(r > 0){ state.rates['THB'] = r; state.rateTs = nowTs(); scheduleSave(); }
-        else e.target.value = state.rates['THB'];
+        const baseCur = getPotCurrency(state);
+        if(r > 0 && baseCur !== 'TWD'){
+            state.rates[baseCur] = r;
+            state.rateTs = nowTs();
+            scheduleSave();
+        }else{
+            e.target.value = getUnitToTWD(baseCur, state.rates);
+        }
     };
     document.getElementById('btn-clear-local').onclick = function(){
         const btn = this;
@@ -693,6 +803,7 @@ function bindStatic(){
                 localStorage.removeItem('travel_kit_v2');
                 if(syncCode) localStorage.removeItem('travel_kit_v2__' + syncCode);
             }catch(e){}
+            userPickedContribCur = false;
             state = defaultState();
             renderAll();
             setSync('', '本機已清空（雲端資料還在，重新整理會再同步回來）');
